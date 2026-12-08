@@ -1,75 +1,42 @@
-# Evaluación 3 — Integración Full-Stack, Seguridad JWT, Idempotencia y GraphQL (Mr. Sandwich)
+# Evaluación 3 — Integración Full-Stack, Microservicios Distribuidos, Seguridad JWT e Idempotencia (Mr. Sandwich)
 
-Proyecto de integración de extremo a extremo para la plataforma **Mr. Sandwich**, conectando un frontend web responsivo (HTML5, CSS3, Bootstrap 5 y JavaScript Vanilla) con un backend modular desarrollado en **FastAPI**, **MongoDB (Motor)** y **Strawberry GraphQL**.
+Proyecto de integración de extremo a extremo para la plataforma **Mr. Sandwich** (Equipo **S4-XP30**), conectando un frontend web responsivo (**HTML5, CSS3, Bootstrap 5 y JavaScript Vanilla**) con una arquitectura distribuida de **cinco servicios independientes** desarrollados en **FastAPI**, **MongoDB (Motor)**, **HTTPX** y **Strawberry GraphQL**.
 
 ## 1. Arquitectura y Estructura del Proyecto
+
+Cada dominio de negocio se ejecuta en su propio proceso y puerto, persistiendo información en su propia base de datos lógica dentro de MongoDB y comunicándose internamente mediante HTTP protegido con `X-Internal-Key`:
+
+| Servicio | Archivo Principal | Puerto | Base de Datos MongoDB | Función |
+| :--- | :--- | :---: | :--- | :--- |
+| **API Gateway & GraphQL** | `Backend/Main.py` | `8000` | — *(Orquestador)* | Punto único de entrada, CORS, validación JWT, `X-Correlation-ID` y agregación GraphQL. |
+| **Clients Service** | `Backend/clients/main_clients.py` | `8001` | `mr_sandwich_clients` | Registro, hash adaptativo `bcrypt`, autenticación (`/login`) y perfil (`/me`). |
+| **Inventory Service** | `Backend/inventory/main_inventory.py` | `8002` | `mr_sandwich_inventory` | Catálogo oficial (17 productos), precios oficiales y reserva/descuento de stock. |
+| **Orders Service** | `Backend/orders/main_orders.py` | `8003` | `mr_sandwich_orders` | Creación idempotente de pedidos con precios verificados en Inventory y control de propiedad (`403`). |
+| **Payments Service** | `Backend/payments/main_payments.py` | `8004` | `mr_sandwich_payments` | Validación de pedido y dueño en Orders, cobro por el monto oficial del servidor e idempotencia. |
 
 ```text
 Evaluacion_3/
 ├── Backend/
-│   ├── clients/rutas.py        # Registro, autenticación JWT (/login) y perfil (/me)
-│   ├── inventory/rutas.py      # Catálogo de productos y control de stock en MongoDB
-│   ├── orders/rutas.py         # Creación idempotente de pedidos y control de pertenencia (403)
-│   ├── payments/rutas.py       # Procesamiento de pagos simulados con idempotencia
-│   ├── database.py             # Conexión asíncrona Motor a MongoDB y seed controlado
-│   ├── secrets_manager.py      # Carga segura de variables de entorno y secretos JWT
-│   ├── Main.py                 # API Gateway, CORS, middleware X-Correlation-ID y /graphql
-│   ├── .env.example            # Plantilla de variables de entorno (sin secretos reales)
-│   └── .env                    # Secretos locales (excluido en .gitignore)
+│   ├── clients/
+│   │   └── main_clients.py             # Microservicio Clients — Puerto 8001
+│   ├── inventory/
+│   │   ├── main_inventory.py           # Microservicio Inventory — Puerto 8002
+│   │   └── rutas.py                    # Catálogo inicial de productos
+│   ├── orders/
+│   │   └── main_orders.py              # Microservicio Orders — Puerto 8003
+│   ├── payments/
+│   │   └── main_payments.py            # Microservicio Payments — Puerto 8004
+│   ├── secrets_manager.py              # Carga segura de variables de entorno, JWT e Internal Key
+│   ├── Main.py                         # API Gateway, CORS, middleware X-Correlation-ID y /graphql (Puerto 8000)
+│   ├── iniciar_microservicios.ps1      # Script de arranque simultáneo de los 5 servicios (8000–8004)
+│   ├── .env.example                    # Plantilla de variables de entorno y URLs internas (sin secretos reales)
+│   └── .env                            # Secretos locales (excluido en .gitignore)
 ├── frontend/
-│   ├── Carta.html              # Interfaz dinámica conectada al API Gateway y GraphQL
-│   ├── index.html              # Página principal de presentación
-│   ├── Estilo.css              # Hoja de estilos responsiva
-│   ├── app.js                  # Lógica de consumo REST/GraphQL, JWT e idempotencia
-│   └── imagenes/               # Recursos gráficos del catálogo
-├── evidencias/                 # Capturas verificables E01 a E12 (RUN01 y RUN02)
-├── Informe_Evaluacion_3.tex    # Código fuente del informe técnico final
-└── README.md                   # Guía de despliegue y verificación reproducible
-```
-
-## 2. Requisitos Previos e Instalación
-
-1. **Python 3.11+** y **MongoDB** activo en `mongodb://localhost:27017` (o MongoDB Atlas).
-2. Configurar las variables de entorno copiando la plantilla:
-   ```powershell
-   cd Evaluacion_3\Backend
-   copy .env.example .env
-   ```
-3. Instalar dependencias del backend:
-   ```powershell
-   pip install fastapi uvicorn motor pydantic[email] pyjwt passlib[bcrypt] strawberry-graphql python-dotenv
-   ```
-
-## 3. Ejecución Reproducible
-
-1. **Iniciar el servidor Backend (FastAPI + GraphQL):**
-   ```powershell
-   cd Evaluacion_3\Backend
-   py -m uvicorn Main:app --reload
-   ```
-   * Documentación interactiva Swagger UI: `http://127.0.0.1:8000/docs`
-   * Endpoint GraphQL: `http://127.0.0.1:8000/graphql`
-
-2. **Restaurar entorno inicial de pruebas (`E01`):**
-   * En Swagger (`/docs`), ejecutar `POST /api/system/reset-pruebas` para cargar los **17 productos**, las cuentas de prueba (`cliente1@mrsandwich.cl` y `cliente2@mrsandwich.cl`, clave `123456`) y un pedido ajeno de referencia.
-
-3. **Ejecutar el Frontend:**
-   * Abrir `Evaluacion_3/frontend/Carta.html` mediante **Live Server** (o directamente en el navegador).
-
-## 4. Trazabilidad de Evidencias (`E01` – `E12`)
-
-| ID | Flujo / Caso | Descripción Verificada | Archivo de Evidencia |
-| :--- | :--- | :--- | :--- |
-| **E01** | Setup | Restauración controlada de 17 productos y cuentas en MongoDB | `evidencias/E01_reset_entorno.png` |
-| **E02** | F01 | Carga dinámica del catálogo desde MongoDB con `X-Correlation-ID` | `evidencias/E02_F01_catalogo_ok.png` |
-| **E03a** | F01 | Manejo controlado de caída de red / backend apagado | `evidencias/E03a_F01_fallo_red.png` |
-| **E03b** | F01 | Recuperación automática mediante botón *Reintentar conexión* | `evidencias/E03b_F01_recuperacion.png` |
-| **E04** | F02 | Autenticación JWT y creación de pedido + pago (`201`/`200`) | `evidencias/E04_F02_compra_ok.png` |
-| **E05** | F02 | Reintento con misma `Idempotency-Key` sin duplicar pedido | `evidencias/E05_F02_idempotencia.png` |
-| **E06** | F03 | Bloqueo `HTTP 403` al consultar pedido de otro cliente | `evidencias/E06_F03_rechazo_ajeno_403.png` |
-| **E07** | F04 | Consulta agregada GraphQL (`orders` + stock en `inventory`) | `evidencias/E07_F04_graphql_ok.png` |
-| **E08** | F04 | Degradación parcial controlada ante fallo de `inventory` | `evidencias/E08_F04_graphql_parcial.png` |
-| **E09** | F04 | Rechazo de consulta GraphQL excesiva / no permitida | `evidencias/E09_F04_graphql_limite.png` |
-| **E10** | RUN02 | Catálogo responsivo en vista móvil (`375x812`) | `evidencias/E10_RUN02_movil_catalogo.png` |
-| **E11** | RUN02 | Flujo completo de compra en vista móvil (`375x812`) | `evidencias/E11_RUN02_movil_compra.png` |
-| **E12** | F03 | Rechazo ante token JWT adulterado/inválido en `Local Storage` | `evidencias/E12_F03_sesion_invalida_401.png` |
+│   ├── Carta.html                      # Interfaz dinámica conectada al API Gateway y GraphQL
+│   ├── index.html                      # Página principal de presentación
+│   ├── Estilo.css                      # Hoja de estilos responsiva
+│   ├── app.js                          # Lógica de consumo REST/GraphQL, JWT e idempotencia
+│   └── imagenes/                       # Recursos gráficos del catálogo
+├── evidencias/                         # Capturas verificables E01 a E12 (RUN01 y RUN02)
+├── Informe_Evaluacion_3.tex            # Código fuente del informe técnico final
+└── README.md                           # Guía de despliegue y verificación reproducible
