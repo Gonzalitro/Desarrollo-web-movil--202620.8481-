@@ -22,24 +22,46 @@
 \title{
     \vspace{-1cm}
     \textbf{\Large Informe Técnico — Evaluación 3}\\
-    \large Integración Full-Stack, Seguridad JWT, Idempotencia y GraphQL Gateway\\
-    \normalsize Caso de Estudio: Plataforma Web y Móvil \textit{Mr. Sandwich}
+    \large Integración Full-Stack, Microservicios Distribuidos, Seguridad JWT e Idempotencia\\
+    \normalsize Caso de Estudio: Plataforma Web y Móvil \textit{Mr. Sandwich} (Equipo S4-XP30)
 }
 \author{Integrantes: Máximo Gonzalez y Vicente Mendez \\ Asignatura: Desarrollo Web y Móvil}
-\date{Noviembre de 2026}
+\date{Diciembre de 2026}
 
 \begin{document}
 \maketitle
 
 \section{Resumen Ejecutivo}
-El presente informe documenta la integración de extremo a extremo de la aplicación \textbf{Mr. Sandwich}, conectando su interfaz web responsiva con una arquitectura de backend modular construida sobre \textbf{FastAPI}, \textbf{MongoDB (Motor)} y \textbf{Strawberry GraphQL}. Se implementaron mecanismos de seguridad basados en tokens \textbf{JWT (Bearer)}, control estricto de pertenencia de recursos (\texttt{HTTP 401/403}), operaciones de compra y pago protegidas mediante \textbf{claves de idempotencia} (\texttt{Idempotency-Key}), trazabilidad distribuida por petición (\texttt{X-Correlation-ID}) y un \textit{Gateway} GraphQL capaz de tolerar fallos parciales y bloquear consultas abusivas. La validación funcional se ejecutó en dos corridas completas (\textbf{RUN01} en escritorio y \textbf{RUN02} en resolución móvil $375 \times 812$), registrando 13 evidencias verificables (\texttt{E01} a \texttt{E12}).
+El presente informe documenta la integración de extremo a extremo de la aplicación \textbf{Mr. Sandwich}, conectando su interfaz web responsiva con una arquitectura distribuida de \textbf{cinco servicios independientes} (un \textit{API Gateway} con GraphQL en el puerto \texttt{8000} y cuatro microservicios de dominio en los puertos \texttt{8001} a \texttt{8004}) construida sobre \textbf{FastAPI}, \textbf{MongoDB (Motor)}, \textbf{HTTPX} y \textbf{Strawberry GraphQL}. Se implementaron mecanismos de seguridad basados en tokens \textbf{JWT (Bearer)}, aislamiento de red interna mediante cabecera privada (\texttt{X-Internal-Key}), control estricto de pertenencia de recursos (\texttt{HTTP 401/403}), cálculo oficial de precios y reserva de inventario en servidor, operaciones de compra y pago protegidas mediante \textbf{claves de idempotencia} (\texttt{Idempotency-Key}), trazabilidad distribuida (\texttt{X-Correlation-ID}) y un \textit{Gateway} GraphQL capaz de tolerar fallos parciales y bloquear consultas abusivas. La validación funcional se ejecutó en dos corridas completas (\textbf{RUN01} en escritorio y \textbf{RUN02} en resolución móvil $375 \times 812$), registrando 13 evidencias verificables (\texttt{E01} a \texttt{E12}).
 
-\section{Arquitectura de Integración y Seguridad}
+\section{Arquitectura Distribuida, Integración y Seguridad}
+
+La plataforma separa cada dominio comercial en un proceso autónomo con su propia base de datos lógica en MongoDB, orquestado exclusivamente a través del \textit{API Gateway}:
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}p{3.4cm}p{3.6cm}cp{3.4cm}p{3.6cm}@{}}
+\toprule
+\textbf{Componente} & \textbf{Módulo Principal} & \textbf{Puerto} & \textbf{Base MongoDB} & \textbf{Rol en la Arquitectura} \\
+\midrule
+\textbf{API Gateway \& GraphQL} & \texttt{Backend/Main.py} & \texttt{8000} & --- \textit{(Orquestador)} & Enrutamiento HTTP, CORS, JWT, \texttt{X-Correlation-ID} y GraphQL. \\
+\textbf{Clients Service} & \texttt{clients/main\_clients.py} & \texttt{8001} & \texttt{mr\_sandwich\_clients} & Registro, hash \texttt{bcrypt}, login y emisión de tokens JWT. \\
+\textbf{Inventory Service} & \texttt{inventory/main\_inventory.py} & \texttt{8002} & \texttt{mr\_sandwich\_inventory} & Catálogo oficial (17 ítems), precios y descuento de stock. \\
+\textbf{Orders Service} & \texttt{orders/main\_orders.py} & \texttt{8003} & \texttt{mr\_sandwich\_orders} & Órdenes idempotentes con precios validados y control \texttt{403}. \\
+\textbf{Payments Service} & \texttt{payments/main\_payments.py} & \texttt{8004} & \texttt{mr\_sandwich\_payments} & Verificación de dueño y cobro por monto oficial del servidor. \\
+\textbf{Frontend Web} & \texttt{frontend/Carta.html} & \texttt{5500} & --- \textit{(Cliente HTTP)} & Catálogo dinámico, carrito, sesión JWT y panel GraphQL. \\
+\bottomrule
+\end{tabular}
+\caption{Distribución de procesos, puertos y persistencia independiente por dominio.}
+\end{table}
+
 \begin{itemize}
-    \item \textbf{Frontend Desacoplado (\texttt{Carta.html} + \texttt{app.js}):} Consume de forma asíncrona (\texttt{fetch}) los endpoints REST y GraphQL, gestiona estados de carga, errores de red con recuperación manual (\textit{Reintentar conexión}) y persistencia segura de sesión en \texttt{localStorage}.
-    \item \textbf{Backend Modular (FastAPI + Motor):} Estructurado en los dominios \texttt{clients}, \texttt{inventory}, \texttt{orders} y \texttt{payments}, respaldado por una base de datos MongoDB persistente.
-    \item \textbf{Gestión de Secretos:} Las credenciales de base de datos y claves de firma JWT se cargan mediante \texttt{secrets\_manager.py} desde un archivo \texttt{.env} excluido del control de versiones mediante \texttt{.gitignore}, adjuntando \texttt{.env.example} como plantilla reproducible.
-    \item \textbf{Observabilidad y Trazabilidad:} Un middleware HTTP inyecta y expone la cabecera \texttt{X-Correlation-ID} (\texttt{REQ-XXXXXXXX}) en cada respuesta, permitiendo correlacionar peticiones entre el navegador y los registros del servidor.
+    \item \textbf{Frontend Desacoplado (\texttt{Carta.html} + \texttt{app.js}):} Consume de forma asíncrona (\texttt{fetch}) los endpoints REST y GraphQL del \textit{API Gateway} (\texttt{8000}), gestiona estados de carga, captura errores de red con recuperación manual (\textit{Reintentar conexión}) y administra la sesión en \texttt{localStorage}.
+    \item \textbf{Aislamiento de Microservicios (\texttt{X-Internal-Key}):} Los servicios internos (\texttt{8001}--\texttt{8004}) rechazan con \texttt{HTTP 403 Forbidden} cualquier solicitud externa directa que no provenga del \textit{Gateway} con la llave interna autorizada.
+    \item \textbf{Integridad Comercial en Servidor:} El servicio \texttt{Orders} (\texttt{8003}) descarta cualquier precio enviado por el cliente, consulta por HTTP el valor oficial en \texttt{Inventory} (\texttt{8002}), valida existencias (\texttt{HTTP 409} ante falta de stock) y descuenta inventario. Asimismo, \texttt{Payments} (\texttt{8004}) valida la propiedad del pedido en \texttt{Orders} y cobra exclusivamente el total oficial registrado.
+    \item \textbf{Gestión de Secretos:} Las credenciales de MongoDB, la clave de firma JWT y la llave interna entre servicios se cargan mediante \texttt{secrets\_manager.py} desde un archivo \texttt{.env} excluido del repositorio mediante \texttt{.gitignore}, adjuntando \texttt{.env.example} como plantilla reproducible.
+    \item \textbf{Observabilidad y Trazabilidad Distribuida:} Un middleware HTTP en el \textit{Gateway} inyecta y propaga la cabecera \texttt{X-Correlation-ID} (\texttt{REQ-XXXXXXXX}) hacia los microservicios internos, permitiendo correlacionar cada transacción entre el navegador y las consolas de los servicios.
 \end{itemize}
 
 \section{Matriz de Validación Funcional (RUN01 y RUN02)}
@@ -53,9 +75,9 @@ El presente informe documenta la integración de extremo a extremo de la aplicac
 \midrule
 \textbf{Setup} & Restauración de entorno & Carga limpia de 17 productos, 2 clientes y 1 pedido ajeno en MongoDB. & RUN01, RUN02 & \texttt{E01} \\
 \textbf{F01} & Catálogo real y resiliencia & Renderizado de 17 ítems con stock real; alerta roja ante caída de red y recuperación sin recargar. & RUN01, RUN02 & \texttt{E02}, \texttt{E03a}, \texttt{E03b}, \texttt{E10} \\
-\textbf{F02} & Compra e idempotencia & Creación de orden (\texttt{201}) y pago (\texttt{200}); reintento con igual clave retorna mismo \texttt{Pedido ID}. & RUN01, RUN02 & \texttt{E04}, \texttt{E05}, \texttt{E11} \\
+\textbf{F02} & Compra, precios e idempotencia & Creación de orden (\texttt{201}) con precio oficial y pago (\texttt{200}); reintento con igual clave retorna mismo \texttt{Pedido ID}. & RUN01, RUN02 & \texttt{E04}, \texttt{E05}, \texttt{E11} \\
 \textbf{F03} & Control de acceso JWT & Rechazo \texttt{HTTP 403} ante pedido ajeno y rechazo ante token JWT adulterado en cliente. & RUN01, RUN02 & \texttt{E06}, \texttt{E12} \\
-\textbf{F04} & GraphQL Gateway & Agregación de pedidos + stock; degradación parcial ante fallo de inventario y bloqueo de consulta excesiva. & RUN01 & \texttt{E07}, \texttt{E08}, \texttt{E09} \\
+\textbf{F04} & GraphQL Distribuido & Agregación HTTP (\texttt{clients} + \texttt{orders} + \texttt{inventory}); degradación parcial y bloqueo de consulta excesiva. & RUN01 & \texttt{E07}, \texttt{E08}, \texttt{E09} \\
 \bottomrule
 \end{tabular}
 \caption{Resumen de cumplimiento de flujos funcionales y ejecuciones.}
@@ -64,7 +86,7 @@ El presente informe documenta la integración de extremo a extremo de la aplicac
 \section{Registro de Evidencias Ejecutadas}
 
 \subsection{Inicialización y Flujo F01: Catálogo y Tolerancia a Fallos de Red}
-En \texttt{E01} se inicializó la base de datos mediante \texttt{POST /api/system/reset-pruebas} (\texttt{REQ-C0842A2D}), cargando 17 productos y generando el pedido de prueba ajeno \texttt{6b0ca753a506e0c1b0459a50}. Posteriormente, \texttt{E02} confirma la sincronización del catálogo en el frontend (\texttt{REQ-8E7AD35B}), mientras que \texttt{E03a} y \texttt{E03b} demuestran la captura controlada de desconexión del servidor y su recuperación automática.
+En \texttt{E01} se inicializó la persistencia de los microservicios mediante \texttt{POST /api/system/reset-pruebas} (\texttt{REQ-C0842A2D}), cargando 17 productos en \texttt{Inventory} y generando el pedido de prueba ajeno \texttt{6b0ca753a506e0c1b0459a50} en \texttt{Orders}. Posteriormente, \texttt{E02} confirma la sincronización del catálogo en el frontend (\texttt{REQ-8E7AD35B}), mientras que \texttt{E03a} y \texttt{E03b} demuestran la captura controlada de desconexión del servidor y su recuperación automática.
 
 \begin{figure}[H]
     \centering
@@ -86,8 +108,8 @@ En \texttt{E01} se inicializó la base de datos mediante \texttt{POST /api/syste
     \caption{\textbf{E03a y E03b:} Detección de fallo de comunicación con el backend y recuperación tras reintento.}
 \end{figure}
 
-\subsection{Flujo F02: Compra Autenticada e Idempotencia}
-Al confirmar el pedido como \texttt{cliente1@mrsandwich.cl} (\texttt{E04}), el sistema genera una clave \texttt{Idempotency-Key} única, crea la orden (\texttt{201 Created}) y aprueba el pago (\texttt{200 OK}). Al presionar el botón de reintento con la misma clave (\texttt{E05}), el backend detecta la operación previa y devuelve exactamente el mismo identificador de pedido y pago sin duplicar registros ni descontar stock dos veces.
+\subsection{Flujo F02: Compra Autenticada, Validación Oficial e Idempotencia}
+Al confirmar el pedido como \texttt{cliente1@mrsandwich.cl} (\texttt{E04}), el frontend genera una clave \texttt{Idempotency-Key} única; el \textit{Gateway} autentica el token JWT y coordina con \texttt{Orders} (\texttt{8003}) e \texttt{Inventory} (\texttt{8002}) para verificar precios oficiales, descontar stock y crear la orden (\texttt{201 Created}), tras lo cual \texttt{Payments} (\texttt{8004}) aprueba el cobro oficial (\texttt{200 OK}). Al presionar el botón de reintento con la misma clave (\texttt{E05}), el backend detecta la operación previa y devuelve exactamente el mismo identificador de pedido y pago sin duplicar registros ni descontar stock dos veces.
 
 \begin{figure}[H]
     \centering
@@ -98,7 +120,7 @@ Al confirmar el pedido como \texttt{cliente1@mrsandwich.cl} (\texttt{E04}), el s
 \end{figure}
 
 \subsection{Flujo F03: Control de Pertenencia y Validación de Sesión JWT}
-En \texttt{E06}, el usuario autenticado intenta consultar el pedido \texttt{6b0ca753a506e0c1b0459a50} perteneciente a \texttt{cliente2@mrsandwich.cl}; el servidor bloquea la operación con \texttt{HTTP 403 Forbidden} (\texttt{REQ-D8990E7C}). Adicionalmente, en \texttt{E12} se altera el encabezado del \texttt{access\_token} en \texttt{localStorage} y se recarga la aplicación, verificando el rechazo inmediato de la consulta autenticada (\texttt{REQ-274568AD}).
+En \texttt{E06}, el usuario autenticado intenta consultar el pedido \texttt{6b0ca753a506e0c1b0459a50} perteneciente a \texttt{cliente2@mrsandwich.cl}; el microservicio \texttt{Orders} bloquea la operación con \texttt{HTTP 403 Forbidden} (\texttt{REQ-D8990E7C}). Adicionalmente, en \texttt{E12} se altera el encabezado del \texttt{access\_token} en \texttt{localStorage} y se recarga la aplicación, verificando el rechazo inmediato de la consulta autenticada (\texttt{REQ-274568AD}).
 
 \begin{figure}[H]
     \centering
@@ -108,8 +130,8 @@ En \texttt{E06}, el usuario autenticado intenta consultar el pedido \texttt{6b0c
     \caption{\textbf{E06 y E12:} Bloqueo \texttt{HTTP 403} ante recurso ajeno y rechazo de token JWT adulterado.}
 \end{figure}
 
-\subsection{Flujo F04: GraphQL Gateway, Degradación Parcial y Límites de Consulta}
-A través de \texttt{POST /graphql}, la interfaz unifica los pedidos del usuario con el stock actualizado en inventario (\texttt{E07}). Cuando se simula una indisponibilidad del subsistema de inventario (\texttt{E08}), GraphQL mantiene disponibles los datos del pedido e informa \texttt{ERROR\_DEPENDENCIA} sin interrumpir el servicio. Finalmente, al enviar una consulta excesiva no permitida (\texttt{E09}), el esquema rechaza la petición protegiendo los recursos del servidor (\texttt{REQ-6601A908}).
+\subsection{Flujo F04: GraphQL Distribuido, Degradación Parcial y Límites de Consulta}
+A través de \texttt{POST /graphql}, el \textit{Gateway} exige autenticación JWT y agrega información en tiempo real vía HTTP desde los microservicios independientes de \texttt{Clients}, \texttt{Orders} e \texttt{Inventory} (\texttt{E07}). Cuando se simula una indisponibilidad del subsistema de inventario (\texttt{E08}), GraphQL mantiene disponibles los datos del pedido e informa \texttt{ERROR\_DEPENDENCIA} sin interrumpir el servicio. Finalmente, al enviar una consulta excesiva que supera la profundidad permitida (\texttt{E09}), el esquema rechaza la petición protegiendo los recursos del servidor (\texttt{REQ-6601A908}).
 
 \begin{figure}[H]
     \centering
@@ -137,6 +159,6 @@ Tras ejecutar un nuevo reinicio limpio del entorno, se repitió el flujo complet
 \end{figure}
 
 \section{Conclusiones}
-La arquitectura implementada cumple con los estándares de seguridad, resiliencia y trazabilidad exigidos para aplicaciones web y móviles modernas. La combinación de autenticación JWT con verificación de propiedad en cada endpoint elimina riesgos de acceso horizontal no autorizado (\texttt{IDOR}), mientras que las claves de idempotencia y el manejo de errores parciales en GraphQL garantizan consistencia transaccional y continuidad operativa frente a fallos de red o de subsistemas internos.
+La arquitectura distribuida implementada cumple con los estándares de seguridad, aislamiento, resiliencia y trazabilidad exigidos para aplicaciones web y móviles modernas. La separación en microservicios independientes protegidos por \texttt{X-Internal-Key}, junto con la validación oficial de precios y stock en servidor, la autenticación JWT con verificación estricta de propiedad (\texttt{IDOR}), las claves de idempotencia y la agregación GraphQL con degradación controlada, garantizan consistencia transaccional y continuidad operativa de extremo a extremo.
 
 \end{document}
